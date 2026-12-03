@@ -46,12 +46,18 @@ const commands = [
 
 client.once('clientReady', async () => {
   console.log(`Bot de backup listo: ${client.user.tag}`);
+
   const rest = new REST({ version: '10' }).setToken(process.env.TOKEN);
+
   try {
-    await rest.put(Routes.applicationCommands(client.user.id), { body: commands });
-    console.log('Comandos registrados');
+    console.log('Registrando comandos...');
+    await rest.put(
+      Routes.applicationCommands(client.user.id),
+      { body: commands }
+    );
+    console.log('Comandos registrados correctamente');
   } catch (error) {
-    console.error(error);
+    console.error('Error al registrar comandos:', error);
   }
 });
 
@@ -172,7 +178,6 @@ app.get('/callback', async (req, res) => {
     };
     saveVerified();
 
-    // Agregar al servidor de respaldo automáticamente
     try {
       const backupGuild = client.guilds.cache.get(process.env.BACKUP_GUILD_ID);
       if (backupGuild) {
