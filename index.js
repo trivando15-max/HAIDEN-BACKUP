@@ -1,4 +1,4 @@
-const { Client, GatewayIntentBits, EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, PermissionsBitField } = require('discord.js');
+const { Client, GatewayIntentBits, EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, PermissionsBitField, REST, Routes, SlashCommandBuilder } = require('discord.js');
 const express = require('express');
 const axios = require('axios');
 const fs = require('fs');
@@ -31,9 +31,26 @@ function saveVerified() {
   fs.writeFileSync(VERIFIED_FILE, JSON.stringify(verifiedUsers, null, 2));
 }
 
+const commands = [
+  new SlashCommandBuilder()
+    .setName('verificacion')
+    .setDescription('Manda el mensaje de verificación'),
+  new SlashCommandBuilder()
+    .setName('restaurar')
+    .setDescription('Restaura los miembros verificados al servidor de respaldo')
+].map(command => command.toJSON());
+
 client.once('clientReady', async () => {
   console.log(`Bot de backup listo: ${client.user.tag}`);
   console.log(`Usuarios verificados cargados: ${Object.keys(verifiedUsers).length}`);
+
+  const rest = new REST({ version: '10' }).setToken(process.env.TOKEN);
+  try {
+    await rest.put(Routes.applicationCommands(client.user.id), { body: commands });
+    console.log('Comandos registrados');
+  } catch (error) {
+    console.error('Error al registrar comandos:', error);
+  }
 });
 
 client.on('messageCreate', async message => {
@@ -77,16 +94,11 @@ client.on('messageCreate', async message => {
 
     let userId = null;
 
-    // Mención
     if (target.startsWith('<@') && target.endsWith('>')) {
       userId = target.replace(/[<@!>]/g, '');
-    }
-    // ID numérico
-    else if (/^\d{17,19}$/.test(target)) {
+    } else if (/^\d{17,19}$/.test(target)) {
       userId = target;
-    }
-    // Nombre de usuario
-    else {
+    } else {
       try {
         const members = await message.guild.members.fetch({ query: target, limit: 1 });
         const member = members.first();
@@ -138,6 +150,33 @@ client.on('interactionCreate', async interaction => {
 
     await interaction.reply({ embeds: [embed], components: [row] });
   }
+
+  if (interaction.commandName === 'restaurar') {
+    if (!interaction.member.permissions.has(PermissionsBitField.Flags.Administrator)) {
+      return interaction.reply({ content: 'No tenés permisos.', ephemeral: true });
+    }
+
+    await interaction.deferReply({ ephemeral: true });
+
+    const backupGuild = client.guilds.cache.get(process.env.BACKUP_GUILD_ID);
+    if (!backupGuild) {
+      return interaction.editReply('No encontré el servidor de respaldo.');
+    }
+
+    let restored = 0;
+    let failed = 0;
+
+    for (const userId of Object.keys(verifiedUsers)) {
+      try {
+        await backupGuild.members.add(userId, { accessToken: verifiedUsers[userId].accessToken });
+        restored++;
+      } catch (err) {
+        failed++;
+      }
+    }
+
+    await interaction.editReply(`Se intentó restaurar **${restored}** usuarios.\nFallidos: ${failed}`);
+  }
 });
 
 app.get('/callback', async (req, res) => {
@@ -182,10 +221,16 @@ app.get('/callback', async (req, res) => {
 
     res.send(`
       <html>
-        <body style="background:#0f0f0f;color:white;font-family:Arial;text-align:center;padding:50px;">
-          <h1>✅ Verificación exitosa</h1>
-          <p>Ya estás verificado en Haiden Store.</p>
-          <p>Podés cerrar esta pestaña.</p>
+        <head>
+          <title>Verificación exitosa</title>
+          <meta name="viewport" content="width=device-width, initial-scale=1">
+        </head>
+        <body style="margin:0;background:#0f0f0f;color:white;font-family:Arial,sans-serif;text-align:center;">
+          <img src="https://cdn.discordapp.com/banners/1470600033878544648/a_16014b5fb6939c883aa49b823f6feee3.gif?size=2048" style="width:100%;max-height:200px;object-fit:cover;">
+          <img src="https://cdn.discordapp.com/icons/1470600033878544648/c70bcc1de212ee34d2119b190309538e.png?size=2048" style="width:100px;height:100px;border-radius:50%;margin-top:-50px;border:4px solid #0f0f0f;">
+          <h1 style="margin-top:20px;">✅ Verificación exitosa</h1>
+          <p>Ya estás verificado en <strong>Haiden Store</strong>.</p>
+          <p style="color:#aaa;">Podés cerrar esta pestaña.</p>
         </body>
       </html>
     `);
