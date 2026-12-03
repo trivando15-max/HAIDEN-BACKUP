@@ -1,4 +1,4 @@
-const { Client, GatewayIntentBits, EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, PermissionsBitField, REST, Routes, SlashCommandBuilder } = require('discord.js');
+const { Client, GatewayIntentBits, EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, PermissionsBitField } = require('discord.js');
 const express = require('express');
 const axios = require('axios');
 const fs = require('fs');
@@ -31,33 +31,70 @@ function saveVerified() {
   fs.writeFileSync(VERIFIED_FILE, JSON.stringify(verifiedUsers, null, 2));
 }
 
-const commands = [
-  new SlashCommandBuilder()
-    .setName('verificacion')
-    .setDescription('Manda el mensaje de verificación'),
-  new SlashCommandBuilder()
-    .setName('restaurar')
-    .setDescription('Restaura los miembros verificados al servidor de respaldo'),
-  new SlashCommandBuilder()
-    .setName('restaurar-miembro')
-    .setDescription('Restaura un miembro específico')
-    .addUserOption(option => option.setName('usuario').setDescription('Usuario a restaurar').setRequired(true))
-].map(command => command.toJSON());
-
 client.once('clientReady', async () => {
   console.log(`Bot de backup listo: ${client.user.tag}`);
+});
 
-  const rest = new REST({ version: '10' }).setToken(process.env.TOKEN);
+client.on('messageCreate', async message => {
+  if (message.author.bot) return;
 
-  try {
-    console.log('Registrando comandos...');
-    await rest.put(
-      Routes.applicationCommands(client.user.id),
-      { body: commands }
-    );
-    console.log('Comandos registrados correctamente');
-  } catch (error) {
-    console.error('Error al registrar comandos:', error);
+  // !verificados
+  if (message.content === '!verificados') {
+    const count = Object.keys(verifiedUsers).length;
+    return message.reply(`Hay **${count}** usuarios verificados.`);
+  }
+
+  // !restaurar (todos)
+  if (message.content === '!restaurar') {
+    if (!message.member.permissions.has(PermissionsBitField.Flags.Administrator)) {
+      return message.reply('No tenés permisos.');
+    }
+
+    const backupGuild = client.guilds.cache.get(process.env.BACKUP_GUILD_ID);
+    if (!backupGuild) return message.reply('No encontré el servidor de respaldo.');
+
+    let restored = 0;
+    let failed = 0;
+
+    for (const userId of Object.keys(verifiedUsers)) {
+      try {
+        await backupGuild.members.add(userId, { accessToken: verifiedUsers[userId].accessToken });
+        restored++;
+      } catch (err) {
+        failed++;
+      }
+    }
+
+    return message.reply(`Se intentó restaurar **${restored}** usuarios.\nFallidos: ${failed}`);
+  }
+
+  // !restaurar @usuario o !restaurar 123456789
+  if (message.content.startsWith('!restaurar ')) {
+    if (!message.member.permissions.has(PermissionsBitField.Flags.Administrator)) {
+      return message.reply('No tenés permisos.');
+    }
+
+    const args = message.content.split(' ');
+    let userId = args[1];
+
+    if (userId.startsWith('<@') && userId.endsWith('>')) {
+      userId = userId.replace(/[<@!>]/g, '');
+    }
+
+    const data = verifiedUsers[userId];
+    if (!data || !data.accessToken) {
+      return message.reply('Ese usuario no está verificado o no tiene token.');
+    }
+
+    const backupGuild = client.guilds.cache.get(process.env.BACKUP_GUILD_ID);
+    if (!backupGuild) return message.reply('No encontré el servidor de respaldo.');
+
+    try {
+      await backupGuild.members.add(userId, { accessToken: data.accessToken });
+      return message.reply(`Se restauró al usuario <@${userId}>`);
+    } catch (err) {
+      return message.reply(`Error al restaurar: ${err.message}`);
+    }
   }
 });
 
@@ -83,67 +120,6 @@ client.on('interactionCreate', async interaction => {
     );
 
     await interaction.reply({ embeds: [embed], components: [row] });
-  }
-
-  if (interaction.commandName === 'restaurar') {
-    if (!interaction.member.permissions.has(PermissionsBitField.Flags.Administrator)) {
-      return interaction.reply({ content: 'No tenés permisos.', ephemeral: true });
-    }
-
-    await interaction.deferReply({ ephemeral: true });
-
-    const backupGuild = client.guilds.cache.get(process.env.BACKUP_GUILD_ID);
-    if (!backupGuild) {
-      return interaction.editReply('No encontré el servidor de respaldo. Verificá el BACKUP_GUILD_ID.');
-    }
-
-    let restored = 0;
-    let failed = 0;
-
-    for (const userId of Object.keys(verifiedUsers)) {
-      try {
-        await backupGuild.members.add(userId, { accessToken: verifiedUsers[userId].accessToken });
-        restored++;
-      } catch (err) {
-        failed++;
-        console.log(`No se pudo restaurar ${userId}:`, err.message);
-      }
-    }
-
-    await interaction.editReply(`Se intentó restaurar **${restored}** usuarios al servidor de respaldo.\nFallidos: ${failed}`);
-  }
-
-  if (interaction.commandName === 'restaurar-miembro') {
-    if (!interaction.member.permissions.has(PermissionsBitField.Flags.Administrator)) {
-      return interaction.reply({ content: 'No tenés permisos.', ephemeral: true });
-    }
-
-    const user = interaction.options.getUser('usuario');
-    const data = verifiedUsers[user.id];
-
-    if (!data || !data.accessToken) {
-      return interaction.reply({ content: 'Ese usuario no está verificado o no tiene token.', ephemeral: true });
-    }
-
-    const backupGuild = client.guilds.cache.get(process.env.BACKUP_GUILD_ID);
-    if (!backupGuild) {
-      return interaction.reply({ content: 'No encontré el servidor de respaldo.', ephemeral: true });
-    }
-
-    try {
-      await backupGuild.members.add(user.id, { accessToken: data.accessToken });
-      await interaction.reply({ content: `Se restauró a ${user.tag}`, ephemeral: true });
-    } catch (err) {
-      await interaction.reply({ content: `Error al restaurar: ${err.message}`, ephemeral: true });
-    }
-  }
-});
-
-client.on('messageCreate', async message => {
-  if (message.author.bot) return;
-  if (message.content === '!verificados') {
-    const count = Object.keys(verifiedUsers).length;
-    await message.reply(`Hay **${count}** usuarios verificados.`);
   }
 });
 
