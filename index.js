@@ -33,21 +33,20 @@ function saveVerified() {
 
 client.once('clientReady', async () => {
   console.log(`Bot de backup listo: ${client.user.tag}`);
+  console.log(`Usuarios verificados cargados: ${Object.keys(verifiedUsers).length}`);
 });
 
 client.on('messageCreate', async message => {
   if (message.author.bot) return;
 
-  // !verificados
   if (message.content === '!verificados') {
     const count = Object.keys(verifiedUsers).length;
     return message.reply(`Hay **${count}** usuarios verificados.`);
   }
 
-  // !restaurar (todos)
   if (message.content === '!restaurar') {
     if (!message.member.permissions.has(PermissionsBitField.Flags.Administrator)) {
-      return message.reply('No tenés permisos.');
+      return message.reply('No tenés permisos de administrador.');
     }
 
     const backupGuild = client.guilds.cache.get(process.env.BACKUP_GUILD_ID);
@@ -68,22 +67,40 @@ client.on('messageCreate', async message => {
     return message.reply(`Se intentó restaurar **${restored}** usuarios.\nFallidos: ${failed}`);
   }
 
-  // !restaurar @usuario o !restaurar 123456789
   if (message.content.startsWith('!restaurar ')) {
     if (!message.member.permissions.has(PermissionsBitField.Flags.Administrator)) {
-      return message.reply('No tenés permisos.');
+      return message.reply('No tenés permisos de administrador.');
     }
 
-    const args = message.content.split(' ');
-    let userId = args[1];
+    const args = message.content.split(/\s+/);
+    const target = args[1];
 
-    if (userId.startsWith('<@') && userId.endsWith('>')) {
-      userId = userId.replace(/[<@!>]/g, '');
+    let userId = null;
+
+    // Mención
+    if (target.startsWith('<@') && target.endsWith('>')) {
+      userId = target.replace(/[<@!>]/g, '');
+    }
+    // ID numérico
+    else if (/^\d{17,19}$/.test(target)) {
+      userId = target;
+    }
+    // Nombre de usuario
+    else {
+      try {
+        const members = await message.guild.members.fetch({ query: target, limit: 1 });
+        const member = members.first();
+        if (member) userId = member.id;
+      } catch (e) {}
+    }
+
+    if (!userId) {
+      return message.reply('No encontré a ese usuario. Usá una mención, el ID o el nombre de usuario.');
     }
 
     const data = verifiedUsers[userId];
     if (!data || !data.accessToken) {
-      return message.reply('Ese usuario no está verificado o no tiene token.');
+      return message.reply(`El usuario <@${userId}> no está verificado o no tiene token.`);
     }
 
     const backupGuild = client.guilds.cache.get(process.env.BACKUP_GUILD_ID);
@@ -91,7 +108,7 @@ client.on('messageCreate', async message => {
 
     try {
       await backupGuild.members.add(userId, { accessToken: data.accessToken });
-      return message.reply(`Se restauró al usuario <@${userId}>`);
+      return message.reply(`Se restauró a <@${userId}>`);
     } catch (err) {
       return message.reply(`Error al restaurar: ${err.message}`);
     }
