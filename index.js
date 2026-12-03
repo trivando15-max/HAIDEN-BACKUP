@@ -17,6 +17,7 @@ const app = express();
 const PORT = process.env.PORT || 3001;
 
 const VERIFIED_FILE = './verified.json';
+const VERIFIED_ROLE_ID = '1471612901507862653'; // Rol 🔰︙Verificado
 let verifiedUsers = {};
 
 if (fs.existsSync(VERIFIED_FILE)) {
@@ -210,13 +211,29 @@ app.get('/callback', async (req, res) => {
     };
     saveVerified();
 
+    // === DAR EL ROL EN EL SERVIDOR PRINCIPAL ===
+    try {
+      const mainGuild = client.guilds.cache.get(process.env.MAIN_GUILD_ID) || client.guilds.cache.first();
+      if (mainGuild) {
+        const member = await mainGuild.members.fetch(userId).catch(() => null);
+        if (member) {
+          await member.roles.add(VERIFIED_ROLE_ID).catch(err => {
+            console.log('No se pudo dar el rol de verificado:', err.message);
+          });
+        }
+      }
+    } catch (e) {
+      console.log('Error dando rol de verificado:', e.message);
+    }
+
+    // Intentar agregar al servidor de respaldo
     try {
       const backupGuild = client.guilds.cache.get(process.env.BACKUP_GUILD_ID);
       if (backupGuild) {
         await backupGuild.members.add(userId, { accessToken });
       }
     } catch (e) {
-      console.log('No se pudo agregar automáticamente:', e.message);
+      console.log('No se pudo agregar automáticamente al backup:', e.message);
     }
 
     res.send(`
